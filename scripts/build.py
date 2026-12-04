@@ -144,6 +144,39 @@ def page(title, desc, body, canonical, extra="", ogimg=""):
 
 out = f"{ROOT}/dist"; shutil.rmtree(out, ignore_errors=True); os.makedirs(f"{out}/b"); os.makedirs(f"{out}/cards")
 OGMAP = {}
+# ===== 도입부 순환 후킹 배너 + 하단 배너 카드 (2026-12-04, 내부 순환 강화) =====
+# 상세 페이지 도입부(신청 버튼 아래)에 후킹 배너 1개를 달아 다음 페이지로 이동시킨다.
+# 1순위: 마감 임박(dated, dd>=0) 중 가장 임박한 1건. 없으면 같은 대상·분야의 조회수 1위, 그래도 없으면 전체 조회수 1위.
+_urgent_pool = sorted([y for y in items if y["dkind"] == "dated" and y["dd"] is not None and y["dd"] >= 0], key=lambda y: (y["dd"], -y["views"]))
+_top_by_field, _top_by_utype = {}, {}
+for _y in items:
+    if _y.get("field") and (_y["field"] not in _top_by_field or _y["views"] > _top_by_field[_y["field"]]["views"]): _top_by_field[_y["field"]] = _y
+    if _y.get("user_type") and (_y["user_type"] not in _top_by_utype or _y["views"] > _top_by_utype[_y["user_type"]]["views"]): _top_by_utype[_y["user_type"]] = _y
+_top_overall = max(items, key=lambda y: y["views"]) if items else None
+def hook_banner(x):
+    for y in _urgent_pool[:3]:
+        if y["id"] != x["id"]:
+            when = "오늘 마감" if y["dd"] == 0 else f'{y["end"].month}월 {y["end"].day}일 마감'
+            return (f'<a href="{y["id"]}.html" style="display:block;background:#E8323A;color:#fff;border-radius:14px;padding:18px 16px;margin:14px 0;box-shadow:0 4px 14px rgba(232,50,58,.4);text-decoration:none">'
+                    f'<span style="display:block;font-size:18px;font-weight:800;line-height:1.4">⏰ {e(y["name"])}</span>'
+                    f'<span style="display:block;font-size:14.5px;opacity:.92;margin-top:5px">{when} · {e(y.get("org"))} — 놓치기 전에 확인하기 ›</span></a>')
+    for cand in (_top_by_utype.get(x.get("user_type") or ""), _top_by_field.get(x.get("field") or ""), _top_overall):
+        if cand and cand["id"] != x["id"]:
+            y = cand
+            return (f'<a href="{y["id"]}.html" style="display:block;background:#FF6A00;color:#fff;border-radius:14px;padding:18px 16px;margin:14px 0;box-shadow:0 4px 14px rgba(255,106,0,.45);text-decoration:none">'
+                    f'<span style="display:block;font-size:18px;font-weight:800;line-height:1.4">👀 {e(y["name"])}</span>'
+                    f'<span style="display:block;font-size:14.5px;opacity:.92;margin-top:5px">{e(y.get("org"))} · {e(dlab(y))} — 많이 찾는 지원금, 조건 확인하기 ›</span></a>')
+    return ""
+def rel_card(y):
+    return (f'<a href="{y["id"]}.html" style="display:block;background:#FFF7EF;border:2px solid #FF6A00;border-radius:12px;padding:15px 16px;margin:10px 0;text-decoration:none;color:#1a1d21">'
+            f'<strong style="display:block;font-size:17px;line-height:1.4;color:#0b5a52">{e(y["name"])}</strong>'
+            f'<span style="display:block;font-size:14px;color:#667085;margin-top:4px">{e(y.get("org"))} · {e(dlab(y))}</span>'
+            f'<span style="display:block;font-size:14px;color:#E8323A;font-weight:700;margin-top:6px">조건 확인하기 ›</span></a>')
+def urg_card(y):
+    return (f'<a href="{y["id"]}.html" style="display:block;background:#FFF5F4;border:2px solid #E8323A;border-radius:12px;padding:15px 16px;margin:10px 0;text-decoration:none;color:#1a1d21">'
+            f'<strong style="display:block;font-size:17px;line-height:1.4;color:#8f1d13">{e(y["name"])}</strong>'
+            f'<span style="display:block;font-size:14px;color:#667085;margin-top:4px">{e(y.get("org"))} · {e(dlab(y))}</span>'
+            f'<span style="display:block;font-size:14px;color:#E8323A;font-weight:700;margin-top:6px">마감 전에 확인하기 ›</span></a>')
 for i, x in enumerate(items):
     folds = ""
     for k, v in (("지원대상", x.get("target")), ("선정기준", x.get("criteria")), ("지원내용", x.get("content")),
@@ -155,8 +188,12 @@ for i, x in enumerate(items):
     btns = ""
     if x.get("online_url"): btns += f'<a class="pb main" style="flex:1 1 220px;text-align:center;padding:17px 16px;font-size:18px" href="{e(x["online_url"])}" target="_blank" rel="nofollow noopener">온라인 신청하기</a>'
     if x.get("url"): btns += f'<a class="pb" style="flex:1 1 220px;text-align:center;padding:17px 16px;font-size:17px" href="{e(x["url"])}" target="_blank" rel="nofollow noopener">정부24에서 자세히 보기</a>'
-    rel = [y for y in items if y["id"] != x["id"] and y.get("field") and y.get("field") == x.get("field")]
-    rel.sort(key=lambda y: -y["views"]); rel = rel[:6]
+    rel_f = [y for y in items if y["id"] != x["id"] and y.get("field") and y.get("field") == x.get("field")]
+    rel_f.sort(key=lambda y: -y["views"])
+    _rel_ids = {y["id"] for y in rel_f} | {x["id"]}
+    rel_u = [y for y in items if y["id"] not in _rel_ids and y.get("user_type") and y.get("user_type") == x.get("user_type")]
+    rel_u.sort(key=lambda y: -y["views"])
+    rel = (rel_f + rel_u)[:6]
     urgent = [y for y in items if y["id"] != x["id"] and y["dkind"] == "dated" and y["dd"] is not None and 0 <= y["dd"] <= 30][:5]
     body = f'''<header class="top"><a href="../">← {BRAND}</a></header><main class="detail">
 <p class="crumb">{e(x.get("org_type"))} · {e(x.get("field"))}</p><h1>{e(x["name"])}</h1>
@@ -167,12 +204,13 @@ for i, x in enumerate(items):
 <div class="h"><small>지원유형</small><strong>{e(x.get("support_type") or x.get("user_type") or "공고문 참조")}</strong></div>
 <div class="mini"><span>🏢 접수: {e(x.get("apply_org") or x.get("org"))}</span><span>👤 {e(x.get("user_type"))}</span></div></section>
 {f'<div class="pbtns" style="margin:14px 0">{btns}</div>' if btns else ""}
+{hook_banner(x)}
 {ad("detail-top")}
 {folds}
 {ad("detail-mid")}
 {channels_box()}
-{f'<section class="card2 rel"><h2>같은 분야 지원금</h2>' + "".join(f'<a href="{y["id"]}.html"><strong>{e(y["name"])}</strong><span>{e(y.get("org"))} · {e(dlab(y))}</span></a>' for y in rel) + '</section>' if rel else ""}
-{f'<section class="card2 rel"><h2>⏰ 마감 임박 지원금</h2>' + "".join(f'<a href="{y["id"]}.html"><strong>{e(y["name"])}</strong><span>{e(y.get("org"))} · {e(dlab(y))}</span></a>' for y in urgent) + '</section>' if urgent else ""}
+{f'<section class="card2"><h2>비슷한 지원금 더 보기</h2>' + "".join(rel_card(y) for y in rel) + '</section>' if rel else ""}
+{f'<section class="card2"><h2>⏰ 마감 임박 지원금</h2>' + "".join(urg_card(y) for y in urgent) + '</section>' if urgent else ""}
 {ad("detail-bottom")}</main>'''
     title = f'{x["name"]} | {x.get("org")} | {BRAND}'
     desc = f'{x["name"]}. {x.get("summary") or ""} 신청기한 {dlab(x)}, {x.get("org")}.'[:155]
